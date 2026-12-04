@@ -14,6 +14,8 @@ All imagery is self-generated and synthetic (non-operational).
 | `generate_dataset.py` | Draws the 40-image synthetic dataset (20 tanks, 20 trucks / wheeled APCs / jeeps) |
 | `data/tank/`, `data/not_tank/` | The labeled dataset (folder name = label) |
 | `tank_cnn.py` | Loads data, splits 70/15/15, builds + trains the CNN, evaluates, and predicts new images |
+| `visualize.py` | Draws what the CNN is looking at: heatmaps, filter votes, learned filters, feature maps |
+| `visuals/` | Pictures made by `visualize.py` (created when you run the program) |
 | `tank_cnn.pt` | Saved trained weights (created when you run `tank_cnn.py`) |
 | `loss_curve.png` | Training vs. validation loss graph (created if matplotlib is installed) |
 
@@ -36,6 +38,7 @@ Other options:
 python tank_cnn.py --predict data/tank/tank_05.png   # classify one image with the saved model
 python tank_cnn.py --epochs 100 --lr 0.001           # change hyperparameters
 python tank_cnn.py --no-interactive                  # skip the "enter an image path" prompt
+python visualize.py data/tank/tank_05.png --filters  # heatmap + layer pictures for one image
 python generate_dataset.py --out new_images --seed 5 # make brand-new unseen images to test on
 ```
 
@@ -61,7 +64,43 @@ python generate_dataset.py --out new_images --seed 5 # make brand-new unseen ima
    **validation** loss are kept.
 6. **Tests** on the 6 held-out images and prints each prediction, the confusion matrix
    (TP / TN / FP / FN), and test accuracy.
-7. **Prompts** for a path to any new image and prints TANK / NOT TANK with a confidence.
+7. **Explains** its decisions with pictures saved to `visuals/` (see below).
+8. **Prompts** for a path to any new image and prints TANK / NOT TANK with a confidence,
+   plus a heatmap of what it looked at.
+
+### Seeing what the CNN looks at (`visualize.py`)
+
+Because the model ends in global max pooling and one output layer, its decision splits exactly into
+per-filter votes:
+
+```
+score = w1*max(map1) + w2*max(map2) + ... + w16*max(map16) + bias      (score > 0 -> TANK)
+```
+
+Each of the 16 layer-2 filters fires at the one spot where its pattern is strongest, and casts a vote
+(weight x strength). Positive weight = evidence for TANK, negative = evidence for NOT TANK.
+The terminal prints the totals, e.g. `TANK filters +14.46 | NOT-TANK filters -9.72 | bias +0.18 => score +4.92`.
+
+| Picture | What it shows |
+|---|---|
+| `visuals/test_heatmaps.png` | Every test image with a heatmap: **red** = evidence for TANK, **blue** = evidence for NOT TANK |
+| `visuals/explain_<image>.png` | One image: TANK evidence, NOT-TANK evidence, the spot where each filter fired (circle size = vote strength), and a bar chart of all 16 votes |
+| `visuals/filters.png` | The 8 learned 5x5 first-layer filters, what layer 1 outputs (edges/colors), and what each layer-2 filter responds to |
+
+The heatmap is a class activation map (CAM): every layer-2 feature map multiplied by its output
+weight and added up, then enlarged back to 64x64.
+
+**What it shows (default run):**
+- **Tanks are recognized by their tracks.** The long band of small road wheels lights up red, and one
+  layer-2 filter (#14) acts as a "track detector", firing only on that band. The gun barrel gets very
+  little credit.
+- **Non-tanks are recognized by big, separate wheels**, which light up blue.
+- **Mistake-prone cue:** a truck's long dark chassis bar gets a little TANK credit because it looks
+  like a track, a good example of a CNN using a shortcut feature instead of the "whole tank".
+- **Dead filters:** about half of the first-layer filters output all zeros (ReLU zeroes every value),
+  so the model uses only part of its capacity, which likely explains the seeds that get stuck near 50%.
+- **Padding artifacts:** some filters fire along the image border, where zero padding creates an
+  artificial edge.
 
 ### Results (default seed 471, 60 epochs)
 

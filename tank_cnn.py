@@ -11,13 +11,15 @@ Runs entirely from the terminal:
   4. Builds a small CNN (Conv2D + padding + stride, ReLU, MaxPool, output layer)
   5. Trains it and prints training + validation loss every epoch
   6. Evaluates on the untouched test set: accuracy + confusion matrix
-  7. Lets you type the path of a new image and get TANK / NOT TANK
+  7. Saves pictures of WHAT the CNN looks at (heatmaps, filters) to visuals/
+  8. Lets you type the path of a new image and get TANK / NOT TANK + a heatmap
 
 Usage:
     python tank_cnn.py                         # full run (train, test, then predict loop)
     python tank_cnn.py --epochs 40 --lr 0.001  # change hyperparameters
     python tank_cnn.py --predict some_image.png  # use the saved model on one image
     python tank_cnn.py --no-interactive        # skip the prediction prompt at the end
+    python visualize.py some_image.png         # heatmap explanation for one image
 """
 
 import argparse
@@ -235,6 +237,10 @@ def predict(model, path):
     label = 1 if p > 0.5 else 0
     conf = p if label == 1 else 1 - p
     print(f"  -> {CLASS_NAMES[label]}  (confidence {conf:.0%}, P(tank) = {p:.2f})")
+    import visualize
+    saved = visualize.explain_image(model, load_image(path), os.path.basename(path))
+    if saved:
+        print(f"  Heatmap of what the CNN looked at: {saved}")
 
 
 def predict_loop(model):
@@ -339,7 +345,20 @@ def main():
     # 6. test
     evaluate(model, test_s)
 
-    # 7. new image
+    # 7. visual explanations: what is the CNN looking at?
+    import visualize
+    print(f"\nVISUAL EXPLANATIONS (saved to {visualize.OUT_DIR}/)")
+    saved = [visualize.test_grid(model, test_s)]
+    example = next(s for s in test_s if s[1] == 1)
+    saved.append(visualize.filters_and_maps(model, example[0], example[2]))
+    for img, label, name in test_s:
+        print(f"  {name}")
+        saved.append(visualize.explain_image(model, img, name, true_label=label))
+    if all(saved):
+        print("  Open test_heatmaps.png for the overview, explain_*.png per image, "
+              "filters.png for the layers.")
+
+    # 8. new image
     if not args.no_interactive:
         predict_loop(model)
     print("\nDone.")
