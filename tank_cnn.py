@@ -20,6 +20,9 @@ Usage:
     python tank_cnn.py --predict some_image.png  # use the saved model on one image
     python tank_cnn.py --no-interactive        # skip the prediction prompt at the end
     python visualize.py some_image.png         # heatmap explanation for one image
+
+    Real-photo dataset (see build_real_dataset.py):
+    python tank_cnn.py --data data_real --img-size 128 --model tank_cnn_real.pt
 """
 
 import argparse
@@ -42,10 +45,11 @@ MODEL_PATH = "tank_cnn.pt"
 # =====================================================================
 # 1. DATA LOADING
 # =====================================================================
-def load_image(path):
+def load_image(path, size=None):
     """Open any image, force RGB, resize to IMG_SIZE, scale pixels to [0, 1].
     Returns a tensor shaped (3, H, W) = (channels, height, width)."""
-    img = Image.open(path).convert("RGB").resize((IMG_SIZE, IMG_SIZE))
+    size = size or IMG_SIZE
+    img = Image.open(path).convert("RGB").resize((size, size))
     arr = np.asarray(img, dtype=np.float32) / 255.0      # (H, W, 3)
     return torch.from_numpy(arr).permute(2, 0, 1)        # (3, H, W)
 
@@ -66,17 +70,33 @@ def load_dataset(data_dir):
 # =====================================================================
 # 2. 70 / 15 / 15 SPLIT  (stratified so every split has both classes)
 # =====================================================================
+def source_of(name):
+    """Images named <photo>__<copy>.png are copies of the same photo (see
+    build_real_dataset.py). All copies must land in the same split, or the test
+    set would contain flipped/cropped versions of training photos."""
+    return name.split("__")[0] if "__" in name else name
+
+
 def split_dataset(samples, train_frac=0.70, val_frac=0.15):
     train, val, test = [], [], []
     for label in (1, 0):
-        group = [s for s in samples if s[1] == label]
-        random.shuffle(group)
-        n_train = round(len(group) * train_frac)
-        n_val = round(len(group) * val_frac)
-        train += group[:n_train]
-        val += group[n_train:n_train + n_val]
-        test += group[n_train + n_val:]           # test is never trained on
-    random.shuffle(train)
+        # split SOURCE PHOTOS (groups), not individual files
+        groups = sorted({source_of(s[2]) for s in samples if s[1] == label})
+        random.shuffle(groups)
+        n = len(groups)
+        n_train = round(n * train_frac)
+        n_val = round(n * val_frac)
+        if n >= 3:   # tiny datasets: make sure validation and test each get >= 1 photo
+            n_val = max(n_val, 1)
+            n_train = min(n_train, n - n_val - 1)
+        by_group = {}
+        for s in samples:
+            if s[1] == label:
+                by_group.setdefault(source_of(s[2]), []).append(s)
+        for i, g in enumerate(groups):
+            dest = train if i < n_train else val if i < n_train + n_val else test
+            dest += by_group[g]
+    random.shuffle(train)                         # test is never trained on
     return train, val, test
 
 
@@ -230,6 +250,25 @@ def evaluate(model, test_split):
 # =====================================================================
 # 6. PREDICT A NEW IMAGE
 # =====================================================================
+def save_model(model, path):
+    torch.save({"state_dict": model.state_dict(), "img_size": IMG_SIZE}, path)
+
+
+def load_model(path):
+    """Loads a saved model and sets IMG_SIZE to the size it was trained at."""
+    global IMG_SIZE
+    if not os.path.isfile(path):
+        sys.exit(f"No saved model ({path}). Run  python tank_cnn.py  first.")
+    ckpt = torch.load(path)
+    model = TankCNN()
+    if "state_dict" in ckpt:                      # new format (remembers image size)
+        model.load_state_dict(ckpt["state_dict"])
+        IMG_SIZE = ckpt["img_size"]
+    else:                                          # older checkpoints: weights only
+        model.load_state_dict(ckpt)
+    return model
+
+
 def predict(model, path):
     model.eval()
     with torch.no_grad():
@@ -295,17 +334,19 @@ def main():
     ap.add_argument("--seed", type=int, default=471)
     ap.add_argument("--predict", metavar="IMAGE", help="classify one image with the saved model and exit")
     ap.add_argument("--no-interactive", action="store_true", help="skip the prediction prompt")
+    ap.add_argument("--img-size", type=int, default=64,
+                    help="resize images to N x N (64 for cartoons, 128 suggested for real photos)")
+    ap.add_argument("--model", default=MODEL_PATH, help="where to save / load the trained model")
     args = ap.parse_args()
+    global IMG_SIZE
+    IMG_SIZE = args.img_size
 
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
     if args.predict:
-        if not os.path.isfile(MODEL_PATH):
-            sys.exit(f"No saved model ({MODEL_PATH}). Run  python tank_cnn.py  first.")
-        model = TankCNN()
-        model.load_state_dict(torch.load(MODEL_PATH))
+        model = load_model(args.model)
         print(f"Image: {args.predict}")
         predict(model, args.predict)
         return
@@ -324,9 +365,18 @@ def main():
     # 3. split
     train_s, val_s, test_s = split_dataset(samples)
     print("\nDataset split (70 / 15 / 15):")
+    grouped = any("__" in s[2] for s in samples)
     for name, s in (("Training", train_s), ("Validation", val_s), ("Testing", test_s)):
         t = sum(1 for x in s if x[1] == 1)
-        print(f"  {name:<10}: {len(s):>2} images  ({t} tank, {len(s) - t} not tank)")
+        line = f"  {name:<10}: {len(s):>3} images  ({t} tank, {len(s) - t} not tank)"
+        if grouped:
+            photos = sorted({source_of(x[2]) for x in s})
+            line += f"  from {len(photos)} source photos"
+            if name != "Training":
+                line += f": {', '.join(photos)}"
+        print(line)
+    if grouped:
+        print("  (all copies of a photo stay in one split, so test photos are truly unseen)")
 
     # 4. build
     model = TankCNN()
@@ -338,8 +388,8 @@ def main():
     # 5. train
     history = train(model, to_tensors(train_s), to_tensors(val_s),
                     args.epochs, args.lr, args.batch_size)
-    torch.save(model.state_dict(), MODEL_PATH)
-    print(f"Saved trained model to {MODEL_PATH}")
+    save_model(model, args.model)
+    print(f"Saved trained model to {args.model}")
     save_loss_plot(history)
 
     # 6. test
@@ -351,7 +401,9 @@ def main():
     saved = [visualize.test_grid(model, test_s)]
     example = next(s for s in test_s if s[1] == 1)
     saved.append(visualize.filters_and_maps(model, example[0], example[2]))
-    for img, label, name in test_s:
+    # one explanation per source photo (the clean copy), at most 8
+    to_explain = [s for s in test_s if "__" not in s[2] or s[2].split("__")[1].startswith("00")][:8]
+    for img, label, name in to_explain:
         print(f"  {name}")
         saved.append(visualize.explain_image(model, img, name, true_label=label))
     if all(saved):

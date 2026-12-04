@@ -176,29 +176,37 @@ def explain_image(model, img, name, true_label=None, out_dir=OUT_DIR, verbose=Tr
 
 # ---------------------------------------------------------------- picture 2
 def test_grid(model, test_split, out_dir=OUT_DIR):
-    """Heatmap for every test image: top row = image, bottom = combined evidence."""
+    """Heatmap for the test images (up to 12): image on top, combined evidence below."""
     plt = _plt()
     if plt is None:
         return None
     os.makedirs(out_dir, exist_ok=True)
-    n = len(test_split)
-    fig, axes = plt.subplots(2, n, figsize=(2.6 * n, 5.6))
-    if n == 1:
-        axes = axes[:, None]
-    for i, (img, label, name) in enumerate(test_split):
+    # at most 12 images, 6 per row; take them round-robin across source photos
+    # (names like T001__03.png) so every test photo is shown
+    groups = {}
+    for s in test_split:
+        groups.setdefault(s[2].split("__")[0], []).append(s)
+    items, queues = [], list(groups.values())
+    while queues and len(items) < 12:
+        items += [q.pop(0) for q in queues][:12 - len(items)]
+        queues = [q for q in queues if q]
+    cols = min(6, len(items))
+    rows = (len(items) + cols - 1) // cols
+    fig, axes = plt.subplots(2 * rows, cols, figsize=(2.6 * cols, 5.6 * rows), squeeze=False)
+    for a in axes.flat:
+        a.axis("off")
+    for k, (img, label, name) in enumerate(items):
         r = analyze(model, img)
         ok = r["pred"] == label
-        axes[0, i].imshow(r["image"])
-        axes[0, i].set_title(f"{name}\ntrue: {'TANK' if label else 'NOT TANK'}", fontsize=8)
+        top, bot = axes[2 * (k // cols), k % cols], axes[2 * (k // cols) + 1, k % cols]
+        top.imshow(r["image"])
+        top.set_title(f"{name}\ntrue: {'TANK' if label else 'NOT TANK'}", fontsize=8)
         lim = np.abs(r["cam"]).max() + 1e-8
-        _overlay(axes[1, i], r["image"], np.clip(r["cam"], 0, None) / lim, (1, 0, 0))
-        axes[1, i].imshow(np.dstack([np.zeros_like(r["cam"])] * 2 + [np.ones_like(r["cam"])]
-                                    + [(np.clip(-r["cam"], 0, None) / lim) ** 1.8 * 0.9]))
-        axes[1, i].set_title(f"pred: {'TANK' if r['pred'] else 'NOT TANK'} "
-                             f"({'right' if ok else 'WRONG'})",
-                             fontsize=9, color="green" if ok else "red", fontweight="bold")
-        for a in axes[:, i]:
-            a.axis("off")
+        _overlay(bot, r["image"], np.clip(r["cam"], 0, None) / lim, (1, 0, 0))
+        bot.imshow(np.dstack([np.zeros_like(r["cam"])] * 2 + [np.ones_like(r["cam"])]
+                             + [(np.clip(-r["cam"], 0, None) / lim) ** 1.8 * 0.9]))
+        bot.set_title(f"pred: {'TANK' if r['pred'] else 'NOT TANK'} ({'right' if ok else 'WRONG'})",
+                      fontsize=9, color="green" if ok else "red", fontweight="bold")
     fig.suptitle("Test images - red = evidence for TANK, blue = evidence for NOT TANK", fontsize=12)
     fig.tight_layout()
     path = os.path.join(out_dir, "test_heatmaps.png")
@@ -258,18 +266,15 @@ def filters_and_maps(model, img, name="example", out_dir=OUT_DIR):
 # ---------------------------------------------------------------- standalone
 def main():
     import argparse
-    import sys
-    from tank_cnn import MODEL_PATH, TankCNN, load_image
+    import tank_cnn
 
     ap = argparse.ArgumentParser(description="Show what the Tank CNN looks at")
     ap.add_argument("image", help="path to an image")
     ap.add_argument("--filters", action="store_true", help="also draw filters + feature maps")
+    ap.add_argument("--model", default="tank_cnn.pt", help="saved model (e.g. tank_cnn_real.pt)")
     args = ap.parse_args()
-    if not os.path.isfile(MODEL_PATH):
-        sys.exit(f"No saved model ({MODEL_PATH}). Run  python tank_cnn.py  first.")
-    model = TankCNN()
-    model.load_state_dict(torch.load(MODEL_PATH))
-    img = load_image(args.image)
+    model = tank_cnn.load_model(args.model)        # also restores the training image size
+    img = tank_cnn.load_image(args.image)
     p = explain_image(model, img, os.path.basename(args.image))
     if p:
         print(f"Saved {p}")

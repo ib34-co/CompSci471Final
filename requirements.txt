@@ -2,3 +2,4 @@ torch
 numpy
 pillow
 matplotlib
+requests  # only for download_images.py

@@ -1,5 +1,10 @@
 __pycache__/
 *.pyc
-tank_cnn.pt
+*.pt
 loss_curve.png
 visuals/
+# real photos: downloaded + rebuilt locally, not stored in git (see DATASET_README.md)
+images/
+data_real/
+data_mixed/
+download_report.csv
