@@ -12,6 +12,8 @@ Runs entirely from the terminal:
   5. Trains it and prints training + validation loss every epoch
   6. Evaluates on the untouched test set: accuracy + confusion matrix
   7. Saves pictures of WHAT the CNN looks at (heatmaps, filters) to visuals/
+     + EXTERNAL TEST: if real photos were downloaded (images/), tests the
+       cartoon-trained model on them too (see evaluate_real.py)
   8. Lets you type the path of a new image and get TANK / NOT TANK + a heatmap
 
 Usage:
@@ -96,12 +98,30 @@ def split_dataset(samples, train_frac=0.70, val_frac=0.15):
         for i, g in enumerate(groups):
             dest = train if i < n_train else val if i < n_train + n_val else test
             dest += by_group[g]
+    for label, cls in ((1, "TANK"), (0, "NOT TANK")):
+        if not any(s[1] == label for s in test):
+            sys.exit(f"Not enough data: need at least 2 different {cls} source photos so one "
+                     "can be held out for testing. Add more images (or download the missing ones).")
+
+    # Too few source photos for a separate validation photo (e.g. 2 per class:
+    # 1 train + 1 test). Borrow ~15% of the TRAINING copies for validation instead.
+    if not val:
+        for label in (1, 0):
+            pool = [s for s in train if s[1] == label]
+            random.shuffle(pool)
+            borrow = pool[:max(1, round(len(pool) * 0.15))]
+            val += borrow
+            taken = {id(s) for s in borrow}
+            train = [s for s in train if id(s) not in taken]
+        print("\nWARNING: too few source photos for a separate validation photo, so validation\n"
+              "  uses copies of TRAINING photos. Validation loss will look better than it really\n"
+              "  is. The test photos are still completely unseen.")
     random.shuffle(train)                         # test is never trained on
     return train, val, test
 
 
 def to_tensors(split):
-    x = torch.stack([s[0] for s in split])                      # (N, 3, 64, 64)
+    x = torch.stack([s[0] for s in split])                      # (N, 3, size, size)
     y = torch.tensor([s[1] for s in split], dtype=torch.float32)  # (N,)
     return x, y
 
@@ -231,7 +251,7 @@ def evaluate(model, test_split):
     print("\nTest set predictions (these images were never used for training):")
     for (_, label, name), p, pr in zip(test_split, preds.tolist(), probs.tolist()):
         ok = "correct" if p == label else "WRONG"
-        print(f"  {name:<20} true: {CLASS_NAMES[label]:<9} pred: {CLASS_NAMES[p]:<9} "
+        print(f"  {name:<28} true: {CLASS_NAMES[label]:<9} pred: {CLASS_NAMES[p]:<9} "
               f"P(tank)={pr:.2f}  {ok}")
 
     print("\nCONFUSION MATRIX")
@@ -337,6 +357,8 @@ def main():
     ap.add_argument("--img-size", type=int, default=64,
                     help="resize images to N x N (64 for cartoons, 128 suggested for real photos)")
     ap.add_argument("--model", default=MODEL_PATH, help="where to save / load the trained model")
+    ap.add_argument("--no-real", action="store_true",
+                    help="skip the external test on real photos in images/")
     args = ap.parse_args()
     global IMG_SIZE
     IMG_SIZE = args.img_size
@@ -409,6 +431,12 @@ def main():
     if all(saved):
         print("  Open test_heatmaps.png for the overview, explain_*.png per image, "
               "filters.png for the layers.")
+
+    # 7b. EXTERNAL TEST on real photos (only for the cartoon-trained model, so no
+    #     real photo is ever used for training)
+    if not grouped and not args.no_real and os.path.isdir("images"):
+        import evaluate_real
+        evaluate_real.evaluate_real(model, size=IMG_SIZE)
 
     # 8. new image
     if not args.no_interactive:

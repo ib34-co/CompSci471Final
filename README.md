@@ -18,7 +18,8 @@ All imagery is self-generated and synthetic (non-operational).
 | `visuals/` | Pictures made by `visualize.py` (created when you run the program) |
 | `manifest.csv`, `ATTRIBUTION.md` | 14 real photos (6 tanks, 6 tracked APCs, 2 Bradley IFVs) with sources and licenses |
 | `download_images.py` | Downloads those photos into `images/<class>/<view>/` (see `DATASET_README.md`) |
-| `build_real_dataset.py` | Turns the photos into a TANK / NOT TANK dataset in `data_real/` |
+| `evaluate_real.py` | Tests the cartoon-trained model on the real photos (runs automatically from `tank_cnn.py`) |
+| `build_real_dataset.py` | Optional: turns the photos into a training dataset in `data_real/` |
 | `tank_cnn.pt` | Saved trained weights (created when you run `tank_cnn.py`) |
 | `loss_curve.png` | Training vs. validation loss graph (created if matplotlib is installed) |
 
@@ -45,34 +46,33 @@ python visualize.py data/tank/tank_05.png --filters  # heatmap + layer pictures 
 python generate_dataset.py --out new_images --seed 5 # make brand-new unseen images to test on
 ```
 
-### Real-photo dataset (harder)
+### External test on real photos (cartoon-trained model)
 
-The cartoon set is easy because tanks and non-tanks look very different. The real-photo set uses
-**tracked** APCs (M113, Type 63) and **IFVs** (Bradley) as NOT TANK, so "has tracks" no longer works
-as a shortcut. It also mixes side, oblique and top-down views.
+The model is **trained only on the cartoon images** (unchanged), then tested, with no extra training,
+on 14 real photographs: 6 tanks plus 8 **hard negatives**, tracked APCs (M113, Type 63) and Bradley IFVs.
+These look much more like tanks than the cartoon trucks and jeeps do, and they include side, oblique
+and top-down views. This measures whether what the CNN learned from cartoons carries over to real vehicles.
 
 ```bash
 pip install -r requirements.txt
-python download_images.py                 # 1. downloads 14 photos into images/
-python build_real_dataset.py              # 2. builds data_real/ (10 copies of each photo)
-python tank_cnn.py --data data_real --img-size 128 --model tank_cnn_real.pt   # 3. train + test
-python visualize.py images/tank/side/tank_side_fv4101_charioteer.jpg --model tank_cnn_real.pt
+python download_images.py      # downloads the photos into images/ (re-run to fetch any that failed)
+python tank_cnn.py             # trains on cartoons, tests on cartoons, THEN tests on the real photos
+python evaluate_real.py        # (optional) re-run only the real-photo test with the saved model
 ```
 
-- Labels: `tank` -> TANK (1); `apc` and `ifv` -> NOT TANK (0).
-- **Augmentation:** each photo becomes 10 images (copy 00 is the clean photo; the others are randomly
-  cropped, mirrored, rotated a few degrees, and brightness/contrast/color shifted; some are made gray,
-  for both classes, because one tank photo is black-and-white). Change with `--copies 20`.
-- **No leakage:** files are named `<photo id>__<copy>.png` (e.g. `T001__03.png`), and `tank_cnn.py`
-  keeps every copy of a photo in the same split. The test set is always whole photos the model has
-  never seen, and the terminal lists which photos went to validation and testing.
-- With only 14 photos, the test set is about 2 photos, so accuracy swings a lot between `--seed`
-  values. Run several seeds before drawing conclusions.
-- `python build_real_dataset.py --include-cartoon data --out data_mixed` combines real + cartoon images.
-- Use `visualize.py` to check whether the model is looking at the vehicle or at the background
-  (sky, museum floor, grass). With so few photos, background shortcuts are likely.
-- The photos are not stored in git (licenses require attribution; see `ATTRIBUTION.md`). Each person
-  runs steps 1-2 to rebuild them.
+- Photo labels: `tank` -> TANK; `apc`, `ifv` -> NOT TANK. Each photo is center-cropped to a square and
+  resized to 64x64, like the cartoon images.
+- Output: each prediction, a confusion matrix, accuracy, and accuracy by vehicle type and by camera view.
+- Heatmaps for every photo are saved to `visuals/real_photos/`. Use them to see whether the model looks
+  at the vehicle (tracks, turret, gun) or at the background.
+- Wikimedia may answer "429 Too Many Requests". The downloader now waits and retries, and skips photos
+  it already has, so simply run it again if some still fail.
+- The photos are not stored in git (license attribution in `ATTRIBUTION.md`, details in `DATASET_README.md`).
+
+Optional experiment, training on the photos instead: `python build_real_dataset.py` makes `data_real/`
+(10 augmented copies per photo, kept together in one split), then
+`python tank_cnn.py --data data_real --img-size 128 --model tank_cnn_real.pt`.
+With so few photos this is unreliable; the main project uses the photos only for evaluation.
 
 ### What the program does
 

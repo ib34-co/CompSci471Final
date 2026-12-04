@@ -20,7 +20,32 @@ import requests
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST = ROOT / "manifest.csv"
-USER_AGENT = "TankAPCResearchDataset/1.0 (educational research; contact: dataset maintainer)"
+# Wikimedia asks for a descriptive User-Agent with a way to contact the requester,
+# and rate-limits (HTTP 429) clients that download too fast.
+USER_AGENT = ("CompSci471FinalDatasetDownloader/1.1 "
+              "(https://github.com/ib34-co/CompSci471Final; educational class project) "
+              "python-requests")
+RETRY_STATUS = {429, 500, 502, 503, 504}
+MAX_ATTEMPTS = 6
+DELAY_BETWEEN_FILES = 3.0  # seconds; be polite to source hosts
+
+
+def get_with_retry(url: str, session: requests.Session) -> requests.Response:
+    """GET a URL, waiting and retrying when the host says 'too many requests'."""
+    wait = 5.0
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        response = session.get(url, timeout=(15, 90), stream=True)
+        if response.status_code not in RETRY_STATUS or attempt == MAX_ATTEMPTS:
+            response.raise_for_status()
+            return response
+        retry_after = response.headers.get("Retry-After", "")
+        delay = float(retry_after) if retry_after.isdigit() else wait
+        response.close()
+        print(f"    host returned {response.status_code}; waiting {delay:.0f}s "
+              f"(attempt {attempt}/{MAX_ATTEMPTS})")
+        time.sleep(delay)
+        wait = min(wait * 2, 120)
+    raise RuntimeError("unreachable")
 
 
 def download_one(row: Dict[str, str], session: requests.Session) -> str:
@@ -29,8 +54,7 @@ def download_one(row: Dict[str, str], session: requests.Session) -> str:
     if out_path.exists() and out_path.stat().st_size > 0:
         return f"EXISTS {out_path.relative_to(ROOT)}"
 
-    response = session.get(row["image_url"], timeout=(15, 90), stream=True)
-    response.raise_for_status()
+    response = get_with_retry(row["image_url"], session)
     content_type = response.headers.get("Content-Type", "").lower()
     if "image/" not in content_type:
         raise ValueError(f"Not an image response ({content_type or 'unknown type'}): {row['image_url']}")
@@ -64,12 +88,15 @@ def main() -> int:
 
     print(f"Found {len(rows)} image records in {MANIFEST.name}")
     for index, row in enumerate(rows, start=1):
+        result = ""
         try:
-            print(f"[{index}/{len(rows)}] {row['id']} {row['vehicle_or_scene']}: {download_one(row, session)}")
+            result = download_one(row, session)
+            print(f"[{index}/{len(rows)}] {row['id']} {row['vehicle_or_scene']}: {result}", flush=True)
         except Exception as exc:  # keep trying other images if one source is unavailable
             failures.append((row["id"], row["image_url"], str(exc)))
             print(f"[{index}/{len(rows)}] ERROR {row['id']}: {exc}", file=sys.stderr)
-        time.sleep(0.5)  # be polite to source hosts
+        if not result.startswith("EXISTS"):
+            time.sleep(DELAY_BETWEEN_FILES)  # no need to wait after skipping a file
 
     report = ROOT / "download_report.csv"
     with report.open("w", newline="", encoding="utf-8") as f:
@@ -80,6 +107,8 @@ def main() -> int:
     success_count = len(rows) - len(failures)
     print(f"\nFinished: {success_count}/{len(rows)} downloaded or already present.")
     print(f"Failure report: {report.name}")
+    if failures:
+        print("Run this script again later: files already downloaded are skipped.")
     return 0 if not failures else 1
 
 
