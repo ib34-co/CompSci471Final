@@ -3,9 +3,8 @@ __pycache__/
 *.pt
 loss_curve.png
 visuals/
-# real photos: downloaded + rebuilt locally, not stored in git (see DATASET_README.md)
+# real photos: downloaded locally, not stored in git (see ATTRIBUTION.md)
 images/
-data_real/
-data_mixed/
 download_report.csv
 report_figures/_fresh_cartoons/
+update_log.txt

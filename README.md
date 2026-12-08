@@ -17,9 +17,9 @@ All imagery is self-generated and synthetic (non-operational).
 | `visualize.py` | Draws what the CNN is looking at: heatmaps, filter votes, learned filters, feature maps |
 | `visuals/` | Pictures made by `visualize.py` (created when you run the program) |
 | `manifest.csv`, `ATTRIBUTION.md` | 14 real photos (6 tanks, 6 tracked APCs, 2 Bradley IFVs) with sources and licenses |
-| `download_images.py` | Downloads those photos into `images/<class>/<view>/` (see `DATASET_README.md`) |
+| `download_images.py` | Downloads those photos into `images/<class>/<view>/` |
+| `update_real_photos.py` | One click: download any missing photos, then re-run `make_report_figures.py` |
 | `evaluate_real.py` | Tests the cartoon-trained model on the real photos (runs automatically from `tank_cnn.py`) |
-| `build_real_dataset.py` | Optional: turns the photos into a training dataset in `data_real/` |
 | `tank_cnn.pt` | Saved trained weights (created when you run `tank_cnn.py`) |
 | `loss_curve.png` | Training vs. validation loss graph (created if matplotlib is installed) |
 
@@ -67,12 +67,8 @@ python evaluate_real.py        # (optional) re-run only the real-photo test with
   at the vehicle (tracks, turret, gun) or at the background.
 - Wikimedia may answer "429 Too Many Requests". The downloader now waits and retries, and skips photos
   it already has, so simply run it again if some still fail.
-- The photos are not stored in git (license attribution in `ATTRIBUTION.md`, details in `DATASET_README.md`).
+- The photos are not stored in git (license attribution and sources in `ATTRIBUTION.md` and `manifest.csv`).
 
-Optional experiment, training on the photos instead: `python build_real_dataset.py` makes `data_real/`
-(10 augmented copies per photo, kept together in one split), then
-`python tank_cnn.py --data data_real --img-size 128 --model tank_cnn_real.pt`.
-With so few photos this is unreliable; the main project uses the photos only for evaluation.
 
 ### Testing and reproducibility
 
@@ -86,13 +82,16 @@ python make_report_figures.py           # re-runs every experiment in the final 
 the 6-image test set, 200 newly generated cartoon images, and the real photos. It saves charts and
 `results.json` to `report_figures/`.
 
-| Model | 200 new cartoons | Avg. over 10 seeds | ROC AUC | Real photos (AUC) |
+| Model | 200 new cartoons | Avg. over 10 seeds | ROC AUC | 14 real photos (accuracy, AUC) |
 |---|---|---|---|---|
-| Chance | 50% | 50% | 0.50 | 0.50 |
-| Pixel logistic regression (12,289 weights) | 54% | 57% | 0.58 | 0.00 |
-| **CNN (1,793 weights)** | **94%** | **78%** | **0.99** | **0.00** |
+| Chance | 50% | 50% | 0.50 | 50%, 0.50 |
+| Pixel logistic regression (12,289 weights) | 54% | 57% | 0.58 | 43%, 0.17 |
+| **CNN (1,793 weights)** | **94%** | **78%** | **0.99** | **29%, 0.23** |
 
 Threshold trade-off on the 200 new cartoons: 0.50 -> 6 false alarms / 6 missed tanks; 0.80 -> 1 / 17; 0.95 -> 0 / 43.
+
+On the 14 real photos the cartoon-trained CNN found 1 of 6 tanks and called 5 of 8 tracked APCs/IFVs tanks: it learned
+"visible track band = tank" and "big wheels = not tank", which do not hold for real vehicles (see the heatmaps).
 
 ### What the program does
 

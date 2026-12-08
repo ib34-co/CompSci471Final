@@ -23,8 +23,8 @@ Usage:
     python tank_cnn.py --no-interactive        # skip the prediction prompt at the end
     python visualize.py some_image.png         # heatmap explanation for one image
 
-    Real-photo dataset (see build_real_dataset.py):
-    python tank_cnn.py --data data_real --img-size 128 --model tank_cnn_real.pt
+    Real photos (tested, never trained on):
+    python evaluate_real.py
 """
 
 import argparse
@@ -73,8 +73,8 @@ def load_dataset(data_dir):
 # 2. 70 / 15 / 15 SPLIT  (stratified so every split has both classes)
 # =====================================================================
 def source_of(name):
-    """Images named <photo>__<copy>.png are copies of the same photo (see
-    build_real_dataset.py). All copies must land in the same split, or the test
+    """Images named <photo>__<copy>.png are copies of the same photo (e.g. an
+    augmented photo dataset). All copies must land in the same split, or the test
     set would contain flipped/cropped versions of training photos."""
     return name.split("__")[0] if "__" in name else name
 
