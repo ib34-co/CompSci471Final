@@ -74,6 +74,26 @@ Optional experiment, training on the photos instead: `python build_real_dataset.
 `python tank_cnn.py --data data_real --img-size 128 --model tank_cnn_real.pt`.
 With so few photos this is unreliable; the main project uses the photos only for evaluation.
 
+### Testing and reproducibility
+
+```bash
+python -m unittest -v test_tank_cnn     # 12 correctness tests (layer sizes, vote math, split leakage, ROC/PR math, training)
+python make_report_figures.py           # re-runs every experiment in the final presentation
+```
+
+`make_report_figures.py` trains the final model (seed 471), the first (overfitting) version, a **baseline**
+(logistic regression on raw pixels, no convolution, same 28 training images), a 10-seed sweep, and evaluates on
+the 6-image test set, 200 newly generated cartoon images, and the real photos. It saves charts and
+`results.json` to `report_figures/`.
+
+| Model | 200 new cartoons | Avg. over 10 seeds | ROC AUC | Real photos (AUC) |
+|---|---|---|---|---|
+| Chance | 50% | 50% | 0.50 | 0.50 |
+| Pixel logistic regression (12,289 weights) | 54% | 57% | 0.58 | 0.00 |
+| **CNN (1,793 weights)** | **94%** | **78%** | **0.99** | **0.00** |
+
+Threshold trade-off on the 200 new cartoons: 0.50 -> 6 false alarms / 6 missed tanks; 0.80 -> 1 / 17; 0.95 -> 0 / 43.
+
 ### What the program does
 
 1. **Loads** every image in `data/tank` (label 1) and `data/not_tank` (label 0), resized to 64x64 RGB.
