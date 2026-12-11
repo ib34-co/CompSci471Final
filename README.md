@@ -5,7 +5,8 @@
 
 A terminal-based Python project that trains a small Convolutional Neural Network (PyTorch) to classify
 cartoon-style military vehicle images as **TANK** (label 1) or **NOT TANK** (label 0).
-All imagery is self-generated and synthetic (non-operational).
+The CNN is **trained only on self-generated, synthetic cartoon images**. Fourteen public real-world
+photos are used **only to evaluate** it afterwards; they are never used for training.
 
 ### Files
 
@@ -25,9 +26,14 @@ All imagery is self-generated and synthetic (non-operational).
 
 ### Setup
 
+Requires Python 3.10 or newer.
+
 ```bash
 pip install -r requirements.txt
 ```
+
+Tested with Python 3.13, torch 2.15, numpy 2.5, pillow 12.3, matplotlib 3.11 and requests 2.34 (Linux),
+and with the team's Windows Miniconda setup. Everything runs on a CPU; no GPU is needed.
 
 ### Run
 
@@ -156,7 +162,8 @@ weight and added up, then enlarged back to 64x64.
 ### Results (default seed 471, 60 epochs)
 
 - Test accuracy: **100% (6/6)**. TP = 3, TN = 3, FP = 0, FN = 0
-- On 50 brand-new images made with a different generator seed: **47/50 (94%)**
+- On 200 brand-new cartoon images made with a different generator seed: **188/200 (94%)**, ROC AUC 0.99
+- On the 14 real photos (never trained on): **4/14 (29%)**, ROC AUC 0.23
 
 ### Notes for discussion
 
@@ -167,5 +174,18 @@ weight and added up, then enlarged back to 64x64.
 - **Small-data variance:** with only 6 test images, each one is worth 16.7%. Different `--seed` values
   (which change the split and starting weights) gave between 50% and 100% test accuracy, and a few
   seeds get stuck near 50%. More images would make the results more stable.
-- **Using your own images:** drop `.png`/`.jpg` files into `data/tank` and `data/not_tank`
-  (cartoon / video-game / synthetic only). Any size works; they are resized automatically.
+- **Using your own images:** to train on different images, drop `.png`/`.jpg` files into `data/tank` and
+  `data/not_tank`. Any size works; they are resized automatically. To only test the trained model on an
+  image (cartoon or real), use `python tank_cnn.py --predict <image>`.
+
+### Did the results meet our expectations?
+
+- **On cartoon images: yes.** We expected a basic CNN using only convolution, padding, stride, ReLU and max
+  pooling to learn tank vs. not-tank from labeled examples. It scored 100% on the 6 held-out test images and
+  94% (AUC 0.99) on 200 new cartoons, 40 points above the no-convolution pixel baseline (54%, AUC 0.58).
+- **Consistency: partly.** Across 10 random seeds the accuracy on new cartoons averaged 78%, and test accuracy
+  ranged from 50% to 100%. With only 28 training images, one good run is not the whole story.
+- **On real photos: no.** The cartoon-trained model got 4 of 14 real photos right (AUC 0.23, below chance).
+  The heatmaps show why: it learned cartoon shortcuts ("visible track band = tank", "big wheels = not tank")
+  that tracked APCs, IFVs and real camera angles break. This domain gap is the project's main limitation;
+  fixing it needs real training imagery of tanks and look-alike vehicles.
